@@ -80,8 +80,9 @@ describe('bound directory rescan (#84)', () => {
       doc.querySelector('.kb-sidebar-action').click()
       await vi.waitFor(() => expect(doc.querySelector('.kb-card')).toBeTruthy())
       doc.querySelector('.kb-card').click()
+      // While a rescan is active the control is Stop, not the disabled Rescan button.
       await vi.waitFor(() => expect(Array.from(doc.querySelectorAll('button'))
-        .find(button => button.textContent === 'directoryRescan')).toBeTruthy())
+        .find(button => button.textContent === 'directoryRescan' || button.textContent === 'stopIndexing')).toBeTruthy())
     }
     close()
     await reopenBase()
