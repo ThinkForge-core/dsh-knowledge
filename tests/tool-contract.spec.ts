@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -182,6 +182,37 @@ describe('model-facing knowledge tool contracts', () => {
     const baseResult = valueOf<{ failed: number; items: unknown[] }>(await execute(harness.ctx, 'knowledge_reindex_base', { baseId: base.id }))
     expect(baseResult.failed).toBeGreaterThan(0)
     expect(baseResult.items.length).toBeGreaterThan(0)
+  })
+
+  it('binds a path and toggles base scope without HTTP', async () => {
+    const path = await mkdtemp(join(tmpdir(), 'kb-tool-import-'))
+    const { id } = valueOf<{ id: string }>(await execute(harness.ctx, 'knowledge_create_base', { name: 'path binding' }))
+    onTestFinished(async () => { await harness.knowledge.deleteBase(id); await rm(path, { recursive: true, force: true }) })
+    await writeFile(join(path, 'note.md'), 'Bound note about alpha evidence.')
+    const imported = valueOf<{ kind: string; imported: number; sourceId: string }>(
+      await execute(harness.ctx, 'knowledge_import_path', { baseId: id, path }),
+    )
+    expect(imported).toMatchObject({ kind: 'directory', imported: 1 })
+    const listed = valueOf<{ bases: Array<{ id: string; enabled: boolean; sourceInfo?: Array<{ sourcePath?: string }> }> }>(
+      await execute(harness.ctx, 'knowledge_list_bases', {}),
+    )
+    const base = listed.bases.find(item => item.id === id)
+    expect(base?.enabled).toBe(true)
+    expect(base?.sourceInfo).toContainEqual(expect.objectContaining({ sourcePath: await realpath(path) }))
+
+    await execute(harness.ctx, 'knowledge_set_base_enabled', { baseId: id, enabled: false })
+    expect(valueOf<{ bases: Array<{ id: string; enabled: boolean }> }>(await execute(harness.ctx, 'knowledge_list_bases', {}))
+      .bases.find(item => item.id === id)?.enabled).toBe(false)
+    expectToolError(await execute(harness.ctx, 'knowledge_list_documents', { baseId: id }), /not enabled/i)
+    await execute(harness.ctx, 'knowledge_set_base_enabled', { baseId: id, enabled: true })
+    expect(valueOf<{ bases: Array<{ id: string; enabled: boolean }> }>(await execute(harness.ctx, 'knowledge_list_bases', {}))
+      .bases.find(item => item.id === id)?.enabled).toBe(true)
+
+    await writeFile(join(path, 'note.md'), 'Bound note about beta evidence.')
+    const reindexed = valueOf<{ sync: DirectorySyncResult }>(
+      await execute(harness.ctx, 'knowledge_reindex_document', { baseId: id, documentId: imported.sourceId }),
+    )
+    expect(reindexed.sync).toMatchObject({ status: 'synced', updated: 1, created: 0 })
   })
 
   it('lists base names once and leaves behavioral guidance in the search tool (#36)', async () => {
